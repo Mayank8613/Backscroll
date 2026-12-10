@@ -1,0 +1,5 @@
+/build/
+/build-*/
+demo-data/
+demo-run/
+compile_commands.json
