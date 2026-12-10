@@ -8,11 +8,19 @@ It is a model of that problem, in the shape of a Twitch or YouTube raid, but it 
 
 ## Run it
 
+From the Desktop copy:
+
 ```bash
+cd "$HOME/Desktop/Backscroll"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-./build/backscroll_tests
 ./build/backscroll demo
+```
+
+The same folder can also run the tests and the benchmark:
+
+```bash
+./build/backscroll_tests
 ./build/backscroll bench
 ```
 
