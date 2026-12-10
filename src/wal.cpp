@@ -66,6 +66,7 @@ WalRecovery WriteAheadLog::open(const std::string& path) {
     write_header(fd_);
     fsync_fd(fd_);
     end_ = kHeaderSize;
+    synced_end_ = end_;
     return recovery;
   }
 
@@ -131,6 +132,7 @@ WalRecovery WriteAheadLog::open(const std::string& path) {
     fsync_fd(fd_);
   }
   end_ = pos;
+  synced_end_ = end_;
   return recovery;
 }
 
@@ -143,8 +145,20 @@ uint64_t WriteAheadLog::append(const WalRecord& record, bool sync) {
   end_ += frame.size();
   if (sync) {
     fsync_fd(fd_);
+    synced_end_ = end_;
   }
   return frame.size();
+}
+
+void WriteAheadLog::sync() {
+  if (fd_ < 0) {
+    fail("wal is not open");
+  }
+  if (synced_end_ == end_) {
+    return;
+  }
+  fsync_fd(fd_);
+  synced_end_ = end_;
 }
 
 void WriteAheadLog::reset() {
@@ -157,6 +171,7 @@ void WriteAheadLog::reset() {
   write_header(fd_);
   end_ = kHeaderSize;
   fsync_fd(fd_);
+  synced_end_ = end_;
 }
 
 }  // namespace backscroll

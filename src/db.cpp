@@ -169,6 +169,9 @@ Options normalized(Options options) {
   if (options.bloom_bits_per_key < 1) {
     options.bloom_bits_per_key = 1;
   }
+  if (options.group_commit_records < 1) {
+    options.group_commit_records = 1;
+  }
   return options;
 }
 
@@ -331,13 +334,33 @@ void DB::apply_locked(std::string key, std::string value, uint64_t sequence, boo
   record.sequence = sequence;
   record.key = key;
   record.value = value;
-  stats_.wal_bytes += wal_.append(record, options_.sync_writes);
+  stats_.wal_bytes += wal_.append(record, false);
   stats_.user_bytes += key.size() + value.size();
   stats_.writes += 1;
   mem_.insert(std::move(key), std::move(value), sequence, tombstone);
+  if (options_.sync_writes) {
+    ++unsynced_records_;
+    if (unsynced_records_ >= static_cast<uint64_t>(options_.group_commit_records)) {
+      sync_wal_locked();
+    }
+  }
   if (mem_.approximate_bytes() >= options_.memtable_bytes) {
     flush_locked();
   }
+}
+
+void DB::sync_wal_locked() {
+  if (unsynced_records_ == 0) {
+    return;
+  }
+  wal_.sync();
+  unsynced_records_ = 0;
+  stats_.wal_syncs += 1;
+}
+
+void DB::sync() {
+  std::lock_guard lock(mu_);
+  sync_wal_locked();
 }
 
 uint64_t DB::put(std::string key, std::string value) {
@@ -464,6 +487,9 @@ void DB::compact() {
 }
 
 void DB::flush_locked() {
+  // A flush publishes the memtable. The journal has to be durable first, or a
+  // crash while the sorted file is being written loses a group that already returned.
+  sync_wal_locked();
   if (mem_.empty()) {
     return;
   }
@@ -507,6 +533,7 @@ void DB::flush_locked() {
   }
   mem_.clear();
   wal_.reset();
+  unsynced_records_ = 0;
   stats_.sst_bytes += info.bytes;
   stats_.flushes += 1;
   if (static_cast<int>(l0_.size()) >= options_.l0_compaction_trigger) {

@@ -59,6 +59,34 @@ void print_time(const std::string& label, double seconds) {
   std::cout << std::format("  {:<28} {:>8.3f} s\n", label, seconds);
 }
 
+void print_durability(const std::string& label, double seconds, uint64_t syncs) {
+  const std::string sync_label = std::to_string(syncs) + (syncs == 1 ? " sync" : " syncs");
+  if (seconds < 0.001) {
+    std::cout << std::format("  {:<28}    <0.001 s   {:>10}\n", label, sync_label);
+    return;
+  }
+  std::cout << std::format("  {:<28} {:>8.3f} s   {:>10}\n", label, seconds, sync_label);
+}
+
+struct SyncRun {
+  double seconds = 0;
+  uint64_t syncs = 0;
+};
+
+SyncRun time_durable_appends(const std::filesystem::path& path, Options options,
+                             const std::vector<Line>& lines, uint64_t count) {
+  SyncRun run;
+  auto log = ChannelLog::open(path.string(), options);
+  const auto start = std::chrono::steady_clock::now();
+  for (uint64_t i = 0; i < count; ++i) {
+    log.append_chat("bench", lines[i].timestamp_ms, lines[i].text);
+  }
+  log.sync();
+  run.seconds = seconds_since(start);
+  run.syncs = log.stats().wal_syncs;
+  return run;
+}
+
 std::filesystem::path make_bench_dir(const std::string& name) {
   const auto path =
       std::filesystem::temp_directory_path() / ("backscroll-bench-" + name + "-" + std::to_string(::getpid()));
@@ -165,32 +193,24 @@ void run_bench(const BenchConfig& config) {
   }
 
   const auto sync_root = make_bench_dir("sync");
+  const uint64_t sync_n = std::min(config.sync_messages, config.messages);
   Options durable = options;
   durable.sync_writes = true;
+  durable.group_commit_records = 1;
   durable.memtable_bytes = 1024 * 1024 * 1024;
-  double sync_on = 0;
-  {
-    auto log = ChannelLog::open((sync_root / "on").string(), durable);
-    const auto sync_on_start = std::chrono::steady_clock::now();
-    const uint64_t n = std::min(config.sync_messages, config.messages);
-    for (uint64_t i = 0; i < n; ++i) {
-      log.append_chat("bench", lines[i].timestamp_ms, lines[i].text);
-    }
-    sync_on = seconds_since(sync_on_start);
-  }
+  const SyncRun sync_on =
+      time_durable_appends(sync_root / "on", durable, lines, sync_n);
+
+  Options grouped = durable;
+  const int group_records = std::max(config.group_commit_records, 1);
+  grouped.group_commit_records = group_records;
+  const SyncRun sync_group =
+      time_durable_appends(sync_root / "group", grouped, lines, sync_n);
 
   Options loose = durable;
   loose.sync_writes = false;
-  double sync_off = 0;
-  {
-    auto log = ChannelLog::open((sync_root / "off").string(), loose);
-    const auto sync_off_start = std::chrono::steady_clock::now();
-    const uint64_t n = std::min(config.sync_messages, config.messages);
-    for (uint64_t i = 0; i < n; ++i) {
-      log.append_chat("bench", lines[i].timestamp_ms, lines[i].text);
-    }
-    sync_off = seconds_since(sync_off_start);
-  }
+  const SyncRun sync_off =
+      time_durable_appends(sync_root / "off", loose, lines, sync_n);
 
   const uint64_t snapshot_n = std::min(config.snapshot_messages, config.messages);
   const auto snapshot_path = root / "snapshot.log";
@@ -231,10 +251,11 @@ void run_bench(const BenchConfig& config) {
   std::cout << "\nLooking up a 5 second window\n";
   print_time("flat log, read whole file", flat_read);
   print_time("backscroll, read the window", store_read);
-  std::cout << "\nJournal fsync, " << commas(std::min(config.sync_messages, config.messages))
-            << " appends\n";
-  print_time("fsync every write", sync_on);
-  print_time("fsync off", sync_off);
+  std::cout << "\nJournal durability, " << commas(sync_n) << " appends\n";
+  print_durability("fsync every write", sync_on.seconds, sync_on.syncs);
+  print_durability("group commit, " + std::to_string(group_records) + " per sync", sync_group.seconds,
+                   sync_group.syncs);
+  print_durability("fsync off", sync_off.seconds, sync_off.syncs);
   std::cout << "\nRewriting a sorted file on every chat line, " << commas(snapshot_n) << " messages\n";
   print_time("sorted snapshot", snapshot_seconds);
   print_time("backscroll, same messages", small_seconds);

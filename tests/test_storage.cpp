@@ -302,3 +302,104 @@ void test_crash_keeps_synced_writes() {
   }
   CHECK_EQ(db->stats().recovered_records, 2u);
 }
+
+void test_group_commit_counts() {
+  TempDir dir("group");
+  backscroll::Options options;
+  options.sync_writes = true;
+  options.group_commit_records = 4;
+  options.memtable_bytes = 1024 * 1024;
+  options.flush_on_close = false;
+  {
+    auto db = backscroll::DB::open(dir.str(), options);
+    for (int i = 0; i < 8; ++i) {
+      db->put("k" + std::to_string(i), "v");
+    }
+    CHECK_EQ(db->stats().wal_syncs, 2u);
+    db->sync();
+    CHECK_EQ(db->stats().wal_syncs, 2u);
+  }
+
+  backscroll::Options partial = options;
+  partial.group_commit_records = 10;
+  {
+    auto db = backscroll::DB::open((dir.path / "partial").string(), partial);
+    db->put("a", "1");
+    db->put("b", "2");
+    db->put("c", "3");
+    CHECK_EQ(db->stats().wal_syncs, 0u);
+    db->sync();
+    CHECK_EQ(db->stats().wal_syncs, 1u);
+    db->sync();
+    CHECK_EQ(db->stats().wal_syncs, 1u);
+  }
+
+  backscroll::Options each = options;
+  each.group_commit_records = 1;
+  {
+    auto db = backscroll::DB::open((dir.path / "each").string(), each);
+    for (int i = 0; i < 5; ++i) {
+      db->put("k" + std::to_string(i), "v");
+    }
+    CHECK_EQ(db->stats().wal_syncs, 5u);
+  }
+
+  backscroll::Options unsynced = options;
+  unsynced.sync_writes = false;
+  {
+    auto db = backscroll::DB::open((dir.path / "off").string(), unsynced);
+    for (int i = 0; i < 5; ++i) {
+      db->put("k" + std::to_string(i), "v");
+    }
+    db->sync();
+    CHECK_EQ(db->stats().wal_syncs, 0u);
+  }
+}
+
+void test_group_commit_survives_crash() {
+  TempDir dir("group-crash");
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    CHECK(false);
+    return;
+  }
+  if (pid == 0) {
+    try {
+      backscroll::Options options;
+      options.sync_writes = true;
+      options.group_commit_records = 4;
+      options.flush_on_close = false;
+      options.memtable_bytes = 1024 * 1024;
+      auto db = backscroll::DB::open(dir.str(), options);
+      for (int i = 0; i < 8; ++i) {
+        db->put("k" + std::to_string(i), "v" + std::to_string(i));
+      }
+      db->put("tail", "kept");
+      db->sync();
+      _exit(0);
+    } catch (...) {
+      _exit(1);
+    }
+  }
+  int status = 0;
+  CHECK(::waitpid(pid, &status, 0) > 0);
+  CHECK(WIFEXITED(status));
+  CHECK_EQ(WEXITSTATUS(status), 0);
+
+  backscroll::Options options;
+  options.sync_writes = false;
+  auto db = backscroll::DB::open(dir.str(), options);
+  for (int i = 0; i < 8; ++i) {
+    const auto found = db->get("k" + std::to_string(i));
+    CHECK(found.has_value());
+    if (found) {
+      CHECK_EQ(found->value, "v" + std::to_string(i));
+    }
+  }
+  const auto tail = db->get("tail");
+  CHECK(tail.has_value());
+  if (tail) {
+    CHECK_EQ(tail->value, std::string("kept"));
+  }
+  CHECK_EQ(db->stats().recovered_records, 9u);
+}

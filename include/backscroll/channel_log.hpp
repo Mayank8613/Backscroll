@@ -47,6 +47,7 @@ class ChannelLog {
                            uint64_t end_ms) const;
   std::optional<RaidJump> jump_to_raid(std::string_view channel, uint64_t window_ms) const;
 
+  void sync();
   void flush();
   void compact();
   Stats stats() const;

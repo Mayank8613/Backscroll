@@ -42,6 +42,8 @@ A single growing log makes that range a scan of everything ever said. Keeping on
 
 The index is an LSM tree. New moments go into a skip list in memory and a write-ahead log on disk. When the skip list fills, it is written as an immutable sorted file with a bloom filter in front of it, so a lookup can skip files that cannot contain the key. Overlapping files get merged with a heap. The merge is where a moderated message finally disappears: the delete only wins once every older copy of that key is in the merge. Keys are ordered by channel, then kind, then time, so viewer samples and chat are separate ranges. Finding the spike does not read the chat, and reading one minute of chat does not read the other channel.
 
+A durable chat line does not get its own disk sync. Lines share a sync in groups of 32. The group is safe to acknowledge once that sync returns, including a short tail that did not fill a group. One sync per line is still available, and the demo uses that.
+
 The tests pin that down: a model of random writes against `std::map` across flushes and compaction, a torn journal tail, a real `_exit` without destructors, a corrupted sorted-file block, and the northstar raid still pointing at 20:14:00 after compaction and reopen.
 
 ## One release run
@@ -52,27 +54,28 @@ The tests pin that down: a model of random writes against `std::map` across flus
 
 ```text
 Appending the chat
-  flat log                        0.013 s       15,173,155 rows/s
-  backscroll                      0.602 s          332,136 rows/s
+  flat log                        0.015 s       13,684,786 rows/s
+  backscroll                      0.608 s          328,716 rows/s
 
 Looking up a 5 second window
-  flat log, read whole file       3.346 s
-  backscroll, read the window     0.096 s
+  flat log, read whole file       3.428 s
+  backscroll, read the window     0.104 s
 
-Journal fsync, 400 appends
-  fsync every write               0.033 s
-  fsync off                       <0.001 s
+Journal durability, 400 appends
+  fsync every write               0.038 s    400 syncs
+  group commit, 32 per sync       0.002 s     13 syncs
+  fsync off                       <0.001 s      0 syncs
 
 Rewriting a sorted file on every chat line, 2,000 messages
-  sorted snapshot                 0.248 s
+  sorted snapshot                 0.292 s
   backscroll, same messages       0.004 s
 
 flushes 13, compactions 3, level 0 1, level 1 6
 write amplification 4.41 (sorted-run bytes / user bytes)
-window lookup was 34.8x faster than rereading the flat log
+window lookup was 32.8x faster than rereading the flat log
 ```
 
-The flat log is the faster append. It is the wrong shape for the question. Asking for 400 different 5 second windows was 35 times faster here, because each lookup reads that window instead of the whole channel. Rewriting a sorted snapshot on every line was already about 60 times slower at 2,000 messages, and that cost grows with the square of the history. Write amplification is 4.41 on this run because compaction rewrites sorted files. A bigger memtable lowers it. Numbers will move on another machine. Re-run the command rather than quoting these.
+The flat log is the faster append. It is the wrong shape for the question. Asking for 400 different 5 second windows was about 33 times faster here, because each lookup reads that window instead of the whole channel. Rewriting a sorted snapshot on every line was already much slower at 2,000 messages, and that cost grows with the square of the history. Durability is the other gap: one sync per line took 0.038 seconds for 400 appends, and one sync per 32 lines took 0.002 seconds. Both of those runs are durable. The 13 syncs cover every line, including the short tail after the last full group. Write amplification is 4.41 on this run because compaction rewrites sorted files. A bigger memtable lowers it. Numbers will move on another machine. Re-run the command rather than quoting these.
 
 ## Layout
 

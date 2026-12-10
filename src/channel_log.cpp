@@ -170,6 +170,8 @@ std::optional<RaidJump> ChannelLog::jump_to_raid(std::string_view channel, uint6
   return jump;
 }
 
+void ChannelLog::sync() { db_->sync(); }
+
 void ChannelLog::flush() { db_->flush(); }
 
 void ChannelLog::compact() { db_->compact(); }

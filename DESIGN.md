@@ -36,7 +36,7 @@ Viewer counts are an 8-byte value. Chat and clip labels are the raw text.
 
 `put` and `erase` append one record to the journal, then insert it into a skip list. The skip list is the memtable: expected O(log n) search and insert, height grows with probability 1/4, capped at 12.
 
-If `sync_writes` is on, the journal record is fsynced before the call returns. That is the durability line. The benchmark reports the cost of leaving it on.
+If `sync_writes` is on, a journal fsync happens before a write is durable. `group_commit_records` is how many records share that fsync. The default is 1, so every put syncs before it returns. At 32, the put that fills the group syncs once for all 32, and that is the moment those lines are safe to acknowledge. A group that is not full yet is synced by `sync()`, by a flush, or by a clean shutdown. Turning `sync_writes` off skips the fsync. The benchmark reports all three: one sync per line, one sync per group, and no sync.
 
 When the memtable passes its byte budget, it is written to a level-0 sorted file in key order, the manifest is updated, the memtable is cleared, and the journal is truncated back to its header. Level-0 files can overlap, because a later minute of the same channel sorts into the middle of an earlier file's key range.
 
@@ -99,7 +99,6 @@ These are the next pieces, not secrets in the current code.
 - A block cache. Repeated reads of the same minute currently reread the blocks.
 - Background flush and compaction. Both run on the write that crosses the threshold, and they hold the single mutex. A second thread would need a version switch so readers keep using the old files until the manifest publish.
 - Compression and prefix encoding. Keys in one channel share a long prefix.
-- Group commit. A durable write fsyncs its own journal record. Batching several chat lines into one fsync is how you would close most of the gap with a flat append.
 - More than two levels. Two levels are enough while level 0 is capped and level 1 is split into non-overlapping files. A third level is the same merge with a rule for when tombstones may be dropped.
 
 ## Concurrency
