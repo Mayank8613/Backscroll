@@ -94,7 +94,7 @@ Write amplification is sorted-run bytes written divided by the bytes of keys and
 
 ## What I left out
 
-These are the next pieces, not secrets in the current code.
+These are the next steps:
 
 - A block cache. Repeated reads of the same minute currently reread the blocks.
 - Background flush and compaction. Both run on the write that crosses the threshold, and they hold the single mutex. A second thread would need a version switch so readers keep using the old files until the manifest publish.

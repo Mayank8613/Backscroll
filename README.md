@@ -4,7 +4,7 @@ Backscroll is a C++ replay index for a live channel. It keeps the minute a strea
 
 I built it after watching a raid land on a small stream. Chat goes quiet, then another channel sends its audience over and the room is unreadable. The thing people want right after that is the backscroll: when the count jumped, and what was said. A flat log makes that question a reread of the whole stream. Rewriting a sorted file on every message falls over at the same moment the room gets busy. This store takes the fast append and still answers a time range.
 
-It is a model of that problem, in the shape of a Twitch or YouTube raid. It is not those systems.
+It is a model of that problem, in the shape of a Twitch or YouTube raid, but it is not those systems.
 
 ## Run it
 
@@ -34,7 +34,7 @@ You need a C++20 compiler and CMake 3.16 or newer.
 
 The writer syncs every line to the journal and then exits without flushing memory. The next open replays the journal. That is the crash path. The tests also do it with `fork` and `_exit`, so the writer's destructors never run.
 
-## How I'd talk about it
+## My Pitch
 
 Live chat is quiet until it isn't. A raid writes more in a minute than the rest of the hour, and the read people want is not "the latest line." It is a range: the viewer samples that show the jump, and the chat in the seconds around it. A moderator delete has to stay deleted after files get merged. A crash mid-raid cannot take the last minute with it.
 
